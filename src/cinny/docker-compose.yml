@@ -1,0 +1,182 @@
+version: "3.8"
+
+services:
+  __APP_ID__:
+    # Official Cinny image
+    # (ajbura/cinny on Docker
+    # Hub, the project's own
+    # image; upstream README
+    # links to it),
+    # version-pinned to the
+    # v5.0.2 tag for amd64 and
+    # arm64 (verified from the
+    # Docker Hub API), not
+    # latest. The image is
+    # bundled unmodified.
+    # Cinny is AGPL-3.0
+    # licensed (AGPL-3.0-only
+    # per upstream source
+    # headers), bundled
+    # dependencies under their
+    # own licences, and the
+    # Cinny name is a trademark
+    # of its owner (see the
+    # .lang, disclosed in all 26
+    # languages). It is a
+    # Matrix client: a static
+    # web app served by nginx
+    # in one container, with no
+    # database and no server
+    # side state of its own.
+    image: ajbura/cinny:v5.0.2
+    container_name: __APP_ID__
+    restart: unless-stopped
+    # The TOS app data folder's
+    # config/ subfolder holds
+    # config/config.json, the
+    # client configuration
+    # (homeserver list and
+    # default). On first start
+    # the wrapper below seeds
+    # it from the image's own
+    # /app/config.json; the
+    # administrator can edit
+    # it (for example to point
+    # at their own homeserver)
+    # and restart the app to
+    # apply it. Privacy: only
+    # this configuration file
+    # is stored on the NAS;
+    # anyone who can read the
+    # app data folder can read
+    # it, and deleting the app
+    # data folder deletes it
+    # (disclosed in all 26
+    # languages). Messages and
+    # account data live on the
+    # chosen homeserver, not
+    # on this NAS.
+    volumes:
+      - /Volume1/DockerAppData/__APP_ID__/config:/cinny-config
+    # Web interface (80 inside
+    # the container) at
+    # http://<NAS>:18415/. The
+    # app itself has no
+    # authentication and no
+    # fixed default credential:
+    # anyone on the LAN can
+    # open it, but a Matrix
+    # account on the chosen
+    # homeserver is required to
+    # log in. The default
+    # homeserver is matrix.org
+    # (the list also offers
+    # mozilla.org and
+    # unredacted.org, and
+    # custom homeservers are
+    # allowed). Login
+    # credentials are sent by
+    # the browser directly to
+    # the chosen homeserver and
+    # are not stored on the
+    # NAS; the session access
+    # token and settings are
+    # stored in the browser's
+    # local storage. The HTTP
+    # is unencrypted, so use it
+    # only on a trusted LAN and
+    # never expose it to the
+    # internet: the page and
+    # the stored token are not
+    # protected against LAN
+    # interception (see the
+    # .lang, disclosed in all
+    # 26 languages). Only this
+    # one host port is
+    # published.
+    ports:
+      - "18415:80"
+    environment:
+      - TZ=${TZ:-Asia/Shanghai}
+    user: "0:0"
+    # Root is explicit, because
+    # the official image
+    # declares no user and its
+    # nginx master process
+    # starts as root by
+    # default (workers drop to
+    # the nginx user, uid 101,
+    # and it binds port 80);
+    # the wrapper also needs
+    # root to seed and apply
+    # config/config.json. This
+    # root exemption is
+    # disclosed in the .lang in
+    # all 26 languages.
+    # Third-party API
+    # disclosure: the browser
+    # connects to the chosen
+    # Matrix homeserver
+    # (default matrix.org; the
+    # list also offers
+    # mozilla.org and
+    # unredacted.org, and
+    # custom homeservers are
+    # allowed), sending login
+    # credentials and messages
+    # there; featured and
+    # explore content defined
+    # in config/config.json
+    # may query the listed
+    # servers and communities
+    # through the homeserver.
+    # The administrator can
+    # change all of this in
+    # config/config.json. This
+    # is disclosed in the .lang
+    # in all 26 languages.
+    # Wrapper: on first start
+    # only (no config.json in
+    # the app data folder yet),
+    # seed it from the image's
+    # own /app/config.json.
+    # Every start then applies
+    # the app data folder's
+    # config.json over
+    # /app/config.json, so
+    # administrator edits
+    # survive recreation and
+    # take effect on restart.
+    # Then exec the image's own
+    # entrypoint (nginx).
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        set -e
+        mkdir -p /cinny-config
+        if [ ! -s /cinny-config/config.json ]; then
+          cp /app/config.json /cinny-config/config.json
+        fi
+        cp /cinny-config/config.json /app/config.json
+        exec /docker-entrypoint.sh nginx -g "daemon off;"
+    healthcheck:
+      # HTTP probe of the web
+      # interface with the
+      # image's own busybox wget
+      # (the image ships no
+      # healthcheck and no
+      # curl). Proxy variables
+      # are unset first so the
+      # probe always goes
+      # directly to loopback.
+      test: ["CMD-SHELL", "unset http_proxy https_proxy HTTP_PROXY HTTPS_PROXY; wget -q -O /dev/null http://127.0.0.1:80/ || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+
+x-app-meta:
+  web:
+    port: 18415
+    protocol: http

@@ -98,21 +98,19 @@ services:
       - "18415:80"
     environment:
       - TZ=${TZ:-Asia/Shanghai}
-    user: "0:0"
-    # Root is explicit, because
-    # the official image
-    # declares no user and its
-    # nginx master process
-    # starts as root by
-    # default (workers drop to
-    # the nginx user, uid 101,
-    # and it binds port 80);
-    # the wrapper also needs
-    # root to seed and apply
-    # config/config.json. This
-    # root exemption is
-    # disclosed in the .lang in
-    # all 26 languages.
+    user: "101:101"
+    # Runs as the image's own
+    # nginx user (uid 101).
+    # The wrapper only reads
+    # /app and writes the app
+    # data folder (which the
+    # TOS installer chowns to
+    # this user) and /tmp; it
+    # serves config.json from
+    # the app data folder with
+    # its own nginx config
+    # instead of copying it
+    # into the image.
     # Third-party API
     # disclosure: the browser
     # connects to the chosen
@@ -140,26 +138,77 @@ services:
     # the app data folder yet),
     # seed it from the image's
     # own /app/config.json.
-    # Every start then applies
+    # Every start then serves
     # the app data folder's
-    # config.json over
-    # /app/config.json, so
-    # administrator edits
-    # survive recreation and
-    # take effect on restart.
-    # Then exec the image's own
-    # entrypoint (nginx).
+    # config.json directly
+    # with a generated nginx
+    # config, so administrator
+    # edits survive recreation
+    # and take effect on
+    # restart without writing
+    # into the image. Then
+    # start nginx directly
+    # with that config (the
+    # image's own entrypoint
+    # is bypassed; its
+    # entrypoint.d scripts are
+    # no-ops for this app).
     entrypoint:
       - /bin/sh
       - -c
       - |
         set -e
-        mkdir -p /cinny-config
+        mkdir -p /cinny-config /tmp/nginx-tmp/body /tmp/nginx-tmp/proxy /tmp/nginx-tmp/fastcgi /tmp/nginx-tmp/uwsgi /tmp/nginx-tmp/scgi
         if [ ! -s /cinny-config/config.json ]; then
           cp /app/config.json /cinny-config/config.json
         fi
-        cp /cinny-config/config.json /app/config.json
-        exec /docker-entrypoint.sh nginx -g "daemon off;"
+        cat > /tmp/nginx.conf <<'EOF'
+        pid /tmp/nginx.pid;
+        error_log stderr notice;
+        worker_processes 1;
+        events {
+            worker_connections 1024;
+        }
+        http {
+            include /etc/nginx/mime.types;
+            default_type application/octet-stream;
+            access_log /dev/stdout;
+            sendfile on;
+            keepalive_timeout 65;
+            client_body_temp_path /tmp/nginx-tmp/body;
+            proxy_temp_path /tmp/nginx-tmp/proxy;
+            fastcgi_temp_path /tmp/nginx-tmp/fastcgi;
+            uwsgi_temp_path /tmp/nginx-tmp/uwsgi;
+            scgi_temp_path /tmp/nginx-tmp/scgi;
+            include /tmp/cinny-server.conf;
+        }
+        EOF
+        cat > /tmp/cinny-server.conf <<'EOF'
+        server {
+          listen 80;
+          listen [::]:80;
+
+          location = /config.json {
+            root /cinny-config;
+            add_header Cache-Control "no-cache";
+          }
+
+          location / {
+            root /usr/share/nginx/html;
+
+            rewrite ^/manifest.json$ /manifest.json break;
+
+            rewrite ^/sw.js$ /sw.js break;
+            rewrite ^/pdf.worker.min.js$ /pdf.worker.min.js break;
+
+            rewrite ^/public/(.*)$ /public/$$1 break;
+            rewrite ^/assets/(.*)$ /assets/$$1 break;
+
+            rewrite ^(.+)$ /index.html break;
+          }
+        }
+        EOF
+        exec nginx -c /tmp/nginx.conf -g 'daemon off;'
     healthcheck:
       # HTTP probe of the web
       # interface with the

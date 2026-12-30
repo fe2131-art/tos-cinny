@@ -1,6 +1,6 @@
 # cinny for TOS 7 (TerraMaster App Center package)
 
-A TOS 7 Docker application package for cinny 5.0.2-1,
+A TOS 7 Docker application package for cinny 5.0.2-2,
 packaged unmodified from the official upstream Docker image.
 Official site: https://github.com/cinnyapp/cinny
 Help / documentation: https://cinny.in/

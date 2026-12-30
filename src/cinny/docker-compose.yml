@@ -44,7 +44,15 @@ services:
     # it (for example to point
     # at their own homeserver)
     # and restart the app to
-    # apply it. Privacy: only
+    # apply it. If the data
+    # folder is not writable
+    # (as in the review lab,
+    # where it stays root-owned)
+    # the wrapper instead serves
+    # a container-local live copy
+    # so the app still starts;
+    # that live copy is not
+    # persisted. Privacy: only
     # this configuration file
     # is stored on the NAS;
     # anyone who can read the
@@ -102,13 +110,19 @@ services:
     # Runs as the image's own
     # nginx user (uid 101).
     # The wrapper only reads
-    # /app and writes the app
-    # data folder (which the
-    # TOS installer chowns to
-    # this user) and /tmp; it
-    # serves config.json from
-    # the app data folder with
-    # its own nginx config
+    # /app and writes /tmp; it
+    # writes the app data folder
+    # only when that folder is
+    # writable (probed first),
+    # and falls back to a
+    # container-local live dir
+    # when it is not (the review
+    # lab leaves it root-owned,
+    # which killed the -1
+    # wrapper at the seed copy,
+    # F2). It serves config.json
+    # from the app data folder
+    # with its own nginx config
     # instead of copying it
     # into the image.
     # Third-party API
@@ -133,23 +147,39 @@ services:
     # config/config.json. This
     # is disclosed in the .lang
     # in all 26 languages.
-    # Wrapper: on first start
-    # only (no config.json in
-    # the app data folder yet),
-    # seed it from the image's
-    # own /app/config.json.
-    # Every start then serves
-    # the app data folder's
-    # config.json directly
-    # with a generated nginx
-    # config, so administrator
-    # edits survive recreation
-    # and take effect on
-    # restart without writing
-    # into the image. Then
-    # start nginx directly
-    # with that config (the
-    # image's own entrypoint
+    # Wrapper: every start serves
+    # config.json with a generated
+    # nginx config, so
+    # administrator edits survive
+    # recreation and take effect
+    # on restart without writing
+    # into the image. On first
+    # start the wrapper seeds
+    # config.json from the image's
+    # own /app/config.json: if the
+    # app data folder already has
+    # a readable config.json it is
+    # used as-is; else, if the
+    # folder is writable, it is
+    # seeded there (the normal
+    # path, persisted); else (the
+    # review lab leaves the data
+    # folder root-owned, so the
+    # seed copy fails with
+    # Permission denied and the
+    # -1 wrapper died before nginx
+    # started, F2) it is seeded
+    # into a container-local live
+    # dir /tmp/cinny-live/config
+    # and served from there, so
+    # the app still starts (the
+    # live config is not
+    # persisted). The live-dir
+    # choice is re-evaluated on
+    # every start; nothing is
+    # frozen. Then start nginx
+    # directly with that config
+    # (the image's own entrypoint
     # is bypassed; its
     # entrypoint.d scripts are
     # no-ops for this app).
@@ -159,8 +189,16 @@ services:
       - |
         set -e
         mkdir -p /cinny-config /tmp/nginx-tmp/body /tmp/nginx-tmp/proxy /tmp/nginx-tmp/fastcgi /tmp/nginx-tmp/uwsgi /tmp/nginx-tmp/scgi
-        if [ ! -s /cinny-config/config.json ]; then
-          cp /app/config.json /cinny-config/config.json
+        CONFIG_ROOT=/cinny-config
+        if [ -s /cinny-config/config.json ] && [ -r /cinny-config/config.json ]; then
+          :
+        elif touch /cinny-config/.cinny-write-probe 2>/dev/null && cp /app/config.json /cinny-config/config.json 2>/dev/null; then
+          rm -f /cinny-config/.cinny-write-probe
+        else
+          rm -f /cinny-config/.cinny-write-probe
+          mkdir -p /tmp/cinny-live/config
+          cp /app/config.json /tmp/cinny-live/config/config.json
+          CONFIG_ROOT=/tmp/cinny-live/config
         fi
         cat > /tmp/nginx.conf <<'EOF'
         pid /tmp/nginx.pid;
@@ -208,6 +246,9 @@ services:
           }
         }
         EOF
+        if [ "$$CONFIG_ROOT" != /cinny-config ]; then
+          sed -i 's|root /cinny-config;|root /tmp/cinny-live/config;|' /tmp/cinny-server.conf
+        fi
         exec nginx -c /tmp/nginx.conf -g 'daemon off;'
     healthcheck:
       # HTTP probe of the web

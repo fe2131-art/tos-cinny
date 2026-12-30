@@ -3,7 +3,7 @@
 import gzip, hashlib, io, json, re, tarfile
 from pathlib import Path
 ROOT = Path(__file__).resolve().parent
-KEY = 'cinny'; APP_ID = 'cinny-fe2131art'; VERSION = '5.0.2-1'
+KEY = 'cinny'; APP_ID = 'cinny-fe2131art'; VERSION = '5.0.2-2'
 HOST_PORT = 18415; PUBLISHER = 'fe2131-art'
 HELP_URL = 'https://cinny.in/'; OFFICIAL_URL = 'https://github.com/cinnyapp/cinny'
 CATEGORY = 'Utilities'
